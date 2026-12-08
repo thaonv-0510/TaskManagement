@@ -16,7 +16,9 @@ export const sessionModel = {
 
   async ensureIndexes(db: Db) {
     const collection = this.get(db);
-    await collection.createIndex({ token: 1 }, { unique: true });
-    await collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    await Promise.all([
+      collection.createIndex({ token: 1 }, { unique: true }),
+      collection.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    ]);
   },
 };

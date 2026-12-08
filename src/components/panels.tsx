@@ -11,20 +11,23 @@ import {
   overview,
   percent,
   priorityCounts,
+  summarize,
 } from "@/lib/utils";
 import { Field, fieldClass, ModalFrame, ShiftBadge } from "./bits";
 import { IconSearch, IconStar } from "./icons";
 
 export function StatsPanel({ tasks, members }: { tasks: Task[]; members: Member[] }) {
   const stats = overview(tasks);
-  const rows = evaluate(tasks, members).slice().sort((a, b) => b.produced - a.produced);
+  const counts = summarize(tasks);
+  const rows = evaluate(tasks, members).toSorted((a, b) => b.produced - a.produced);
   const priorities = priorityCounts(tasks);
-  const maxProduced = Math.max(...rows.map((row) => row.produced), 1);
+  let maxProduced = 1;
+  for (const row of rows) if (row.produced > maxProduced) maxProduced = row.produced;
   const statusParts = [
-    { label: "Đã duyệt", count: tasks.filter((task) => task.status === "Đã duyệt").length, bar: "bg-[#22c55e]" },
-    { label: "Đang làm", count: tasks.filter((task) => task.status === "Đang làm").length, bar: "bg-brand" },
-    { label: "Chờ duyệt", count: tasks.filter((task) => task.status === "Chờ duyệt").length, bar: "bg-amber-500" },
-    { label: "Tạm dừng", count: tasks.filter((task) => task.status === "Tạm dừng").length, bar: "bg-slate-400" },
+    { label: "Đã duyệt", count: counts.done, bar: "bg-[#22c55e]" },
+    { label: "Đang làm", count: counts.doing, bar: "bg-brand" },
+    { label: "Chờ duyệt", count: counts.review, bar: "bg-amber-500" },
+    { label: "Tạm dừng", count: counts.paused, bar: "bg-slate-400" },
   ];
 
   return (
@@ -241,7 +244,7 @@ export function MembersPanel({
           {rows.map((row) => {
             const ratio = row.planned === 0 ? 0 : percent(row.produced, row.planned);
             return (
-              <article key={row.member.id} className="rounded-xl border border-line bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <article key={row.member.id} className="cv-item rounded-xl border border-line bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 <div className="flex items-center gap-3">
                   <div className={`grid h-11 w-11 place-items-center rounded-full text-sm font-semibold ${avatarTone(row.member.id)}`}>
                     {initials(row.member.name)}
@@ -424,7 +427,7 @@ function Stat({ label, value }: { label: string; value: number }) {
 }
 
 export function LogPanel({ logs, onReset }: { logs: LogEntry[]; onReset: () => void | Promise<void> }) {
-  const ordered = [...logs].sort((a, b) => (a.at < b.at ? 1 : -1));
+  const ordered = logs.toSorted((a, b) => (a.at < b.at ? 1 : -1));
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -446,7 +449,7 @@ export function LogPanel({ logs, onReset }: { logs: LogEntry[]; onReset: () => v
         ) : (
           <ol className="space-y-4">
             {ordered.map((entry) => (
-              <li key={entry.id} className="grid grid-cols-1 gap-1 border-b border-[#f3f5f8] pb-4 last:border-0 last:pb-0 sm:grid-cols-[160px_1fr] sm:gap-4">
+              <li key={entry.id} className="cv-item grid grid-cols-1 gap-1 border-b border-[#f3f5f8] pb-4 last:border-0 last:pb-0 sm:grid-cols-[160px_1fr] sm:gap-4">
                 <time className="text-[12.5px] tabular-nums text-slate-400" dateTime={entry.at}>
                   {formatWhen(entry.at)}
                 </time>

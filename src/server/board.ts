@@ -1,7 +1,11 @@
 import type { Collection, Db } from "mongodb";
 import { MANAGER, MEMBERS, SEED_LOGS, SEED_TASKS } from "@/lib/data";
 import { getDb } from "@/lib/mongodb";
-import { logModel, memberModel, settingsModel, taskModel, userModel, type LogDocument, type TaskDocument } from "@/models";
+import { logModel, type LogDocument } from "@/models/log";
+import { memberModel } from "@/models/member";
+import { settingsModel } from "@/models/settings";
+import { taskModel, type TaskDocument } from "@/models/task";
+import { userModel } from "@/models/user";
 import {
   createLoginSession,
   createMemberAccount,
@@ -16,6 +20,9 @@ import {
 } from "@/server/access";
 import { BoardError } from "@/server/errors";
 import { hashPin, verifyPin } from "@/server/pin";
+
+const PIN_PATTERN = /^\d{4,6}$/;
+const NON_DIGITS = /\D/g;
 import type { Priority, Task, TaskDraft } from "@/lib/types";
 import { PRIORITIES, UNITS } from "@/lib/types";
 
@@ -38,10 +45,12 @@ async function insertLog(logs: Collection<LogDocument>, message: string, taskId?
 }
 
 async function ensureReady(db: Db) {
-  await ensureAccess(db);
-  await taskModel.ensureIndexes(db);
-  await logModel.ensureIndexes(db);
-  await memberModel.ensureIndexes(db);
+  await Promise.all([
+    ensureAccess(db),
+    taskModel.ensureIndexes(db),
+    logModel.ensureIndexes(db),
+    memberModel.ensureIndexes(db),
+  ]);
   const tasks = taskModel.get(db);
   const logs = logModel.get(db);
   const settings = settingsModel.get(db);
@@ -86,21 +95,25 @@ async function ensureReady(db: Db) {
 }
 
 async function readBoard(db: Db) {
-  const tasks = await taskModel.get(db).find().sort({ order: 1, id: 1 }).toArray();
-  const logs = await logModel.get(db).find().sort({ at: -1 }).limit(300).toArray();
-  const members = await memberModel.get(db).find().toArray();
-  members.sort((left, right) => left.name.localeCompare(right.name, "vi"));
+  const [tasks, logs, members] = await Promise.all([
+    taskModel.get(db).find().sort({ order: 1, id: 1 }).toArray(),
+    logModel.get(db).find().sort({ at: -1 }).limit(300).toArray(),
+    memberModel.get(db).find().toArray(),
+  ]);
   return {
     tasks: tasks.map((task) => taskModel.toTask(task)),
     logs: logs.map((entry) => logModel.toLog(entry)),
-    members: members.map((member) => ({ id: member.id, name: member.name, code: member.code, shift: member.shift })),
+    members: members
+      .toSorted((left, right) => left.name.localeCompare(right.name, "vi"))
+      .map((member) => ({ id: member.id, name: member.name, code: member.code, shift: member.shift })),
   };
 }
 
 export async function getBoard(token: string | null) {
   const db = await getDb();
   await ensureReady(db);
-  return { ...(await readBoard(db)), viewer: await viewerForToken(db, token) };
+  const [board, viewer] = await Promise.all([readBoard(db), viewerForToken(db, token)]);
+  return { ...board, viewer };
 }
 
 async function requireTask(tasks: Collection<TaskDocument>, id: string) {
@@ -164,7 +177,7 @@ function readDraft(value: unknown): TaskDraft {
 async function nextTaskId(tasks: Collection<TaskDocument>) {
   const docs = await tasks.find({}, { projection: { id: 1 } }).toArray();
   const max = docs.reduce((highest, task) => {
-    const value = Number(task.id.replace(/\D/g, ""));
+    const value = Number(task.id.replace(NON_DIGITS, ""));
     return Number.isFinite(value) ? Math.max(highest, value) : highest;
   }, 0);
   return `T${String(max + 1).padStart(3, "0")}`;
@@ -201,7 +214,7 @@ export async function handleAction(body: unknown, token: string | null = null) {
     const next = readString((body as { next?: unknown }).next, "PIN mới");
     const user = await userForPinChange(db, currentPin, token);
     if (!user) throw new BoardError("PIN hiện tại không đúng.");
-    if (!/^\d{4,6}$/.test(next)) throw new BoardError("PIN mới phải là 4 đến 6 chữ số.");
+    if (!PIN_PATTERN.test(next)) throw new BoardError("PIN mới phải là 4 đến 6 chữ số.");
     if (next === currentPin) throw new BoardError("PIN mới cần khác PIN hiện tại.");
     await userModel.get(db).updateOne({ id: user.id }, { $set: { pin: await hashPin(next) } });
     const log = await insertLog(logs, "Đổi PIN đăng nhập");
@@ -225,12 +238,16 @@ export async function handleAction(body: unknown, token: string | null = null) {
   }
 
   if (action === "reset") {
-    await tasks.deleteMany({});
-    await logs.deleteMany({});
-    await settings.updateOne({ _id: settingsModel.id }, { $set: { initialized: true } }, { upsert: true });
-    await resetAdminPin(db);
-    await tasks.insertMany(SEED_TASKS.map((task, order) => ({ ...task, assignees: [...task.assignees], order })));
-    await logs.insertMany(SEED_LOGS.map((entry) => ({ ...entry })));
+    await Promise.all([
+      tasks.deleteMany({}),
+      logs.deleteMany({}),
+      settings.updateOne({ _id: settingsModel.id }, { $set: { initialized: true } }, { upsert: true }),
+      resetAdminPin(db),
+    ]);
+    await Promise.all([
+      tasks.insertMany(SEED_TASKS.map((task, order) => ({ ...task, assignees: [...task.assignees], order }))),
+      logs.insertMany(SEED_LOGS.map((entry) => ({ ...entry }))),
+    ]);
     return readBoard(db);
   }
 
@@ -254,11 +271,13 @@ export async function handleAction(body: unknown, token: string | null = null) {
 
   if (action === "create") {
     const draft = readDraft((body as { draft?: unknown }).draft);
-    const memberDocs = await memberModel.get(db).find({}, { projection: { id: 1, name: 1 } }).toArray();
+    const [memberDocs, first, id] = await Promise.all([
+      memberModel.get(db).find({}, { projection: { id: 1, name: 1 } }).toArray(),
+      tasks.find().sort({ order: 1 }).limit(1).next(),
+      nextTaskId(tasks),
+    ]);
     const known = new Map(memberDocs.map((member) => [member.id, member.name]));
-    if (draft.assignees.some((id) => !known.has(id))) throw new BoardError("Người thực hiện không hợp lệ.");
-    const first = await tasks.find().sort({ order: 1 }).limit(1).next();
-    const id = await nextTaskId(tasks);
+    if (draft.assignees.some((assignee) => !known.has(assignee))) throw new BoardError("Người thực hiện không hợp lệ.");
     const task: TaskDocument = {
       id,
       ...draft,

@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   approveTask as approveTaskRequest,
@@ -42,9 +43,18 @@ import {
   IconUsers,
 } from "./icons";
 import { LoginScreen, Modals, type ModalState } from "./modals";
-import { LogPanel, MembersPanel, StatsPanel } from "./panels";
-import { SettingsPanel } from "./settings-panel";
 import { TaskTable } from "./task-table";
+
+function PanelFallback() {
+  return <p className="py-10 text-center text-sm text-slate-500">Đang tải...</p>;
+}
+
+const StatsPanel = dynamic(() => import("./panels").then((mod) => mod.StatsPanel), { loading: PanelFallback });
+const MembersPanel = dynamic(() => import("./panels").then((mod) => mod.MembersPanel), { loading: PanelFallback });
+const LogPanel = dynamic(() => import("./panels").then((mod) => mod.LogPanel), { loading: PanelFallback });
+const SettingsPanel = dynamic(() => import("./settings-panel").then((mod) => mod.SettingsPanel), {
+  loading: PanelFallback,
+});
 
 type TabId = "list" | "review" | "stats" | "members" | "log" | "settings";
 
@@ -127,12 +137,12 @@ export function Dashboard() {
     setAuth(null);
   }, []);
   const profile = auth?.user;
-  const canSettings =
-    !profile || profile.permissions.includes("user.manage") || profile.permissions.includes("role.manage");
+  const permissions = new Set(profile?.permissions);
+  const canSettings = !profile || permissions.has("user.manage") || permissions.has("role.manage");
   const filtered = filterTasks(tasks, { query, status, member, priority, overdueOnly }, members);
-  const canCreateMember = Boolean(profile?.permissions.includes("member.create"));
-  const canUpdateMember = Boolean(profile?.permissions.includes("member.update"));
-  const canDeleteMember = Boolean(profile?.permissions.includes("member.delete"));
+  const canCreateMember = permissions.has("member.create");
+  const canUpdateMember = permissions.has("member.update");
+  const canDeleteMember = permissions.has("member.delete");
   const reviewTasks = tasks.filter((task) => task.status === "Chờ duyệt");
 
   function remember(task: Task, log: LogEntry) {
@@ -566,7 +576,7 @@ export function Dashboard() {
               onCreate={async (input) => {
                 const result = await createMemberRequest(input);
                 setMembers((current) =>
-                  [...current, result.member].sort((left, right) => left.name.localeCompare(right.name, "vi")),
+                  [...current, result.member].toSorted((left, right) => left.name.localeCompare(right.name, "vi")),
                 );
                 setToast(`Đã thêm ${result.member.name}`);
               }}
@@ -575,7 +585,7 @@ export function Dashboard() {
                 setMembers((current) =>
                   current
                     .map((item) => (item.id === id ? result.member : item))
-                    .sort((left, right) => left.name.localeCompare(right.name, "vi")),
+                    .toSorted((left, right) => left.name.localeCompare(right.name, "vi")),
                 );
                 setToast(`Đã cập nhật ${result.member.name}`);
               }}

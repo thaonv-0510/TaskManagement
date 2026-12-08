@@ -57,10 +57,11 @@ export function Stars({ value, className = "h-3 w-3" }: { value: number; classNa
 }
 
 export function People({ ids, members }: { ids: string[]; members?: Member[] }) {
+  const byId = new Map(members?.map((member) => [member.id, member]));
   return (
     <div className="flex flex-col gap-1">
       {ids.map((id) => {
-        const member = members?.find((item) => item.id === id) ?? getMember(id);
+        const member = byId.get(id) ?? getMember(id);
         return (
           <div key={id} className="flex items-center gap-2">
             <span className="text-[13px] leading-5 text-slate-700">{member?.name ?? id}</span>

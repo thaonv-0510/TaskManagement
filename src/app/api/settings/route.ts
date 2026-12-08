@@ -31,17 +31,19 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   await connection();
   try {
-    const db = await getDb();
-    await ensureAccess(db);
     const token = readBearer(request);
-    const body = (await request.json()) as {
-      action?: string;
-      roleId?: string;
-      permissionIds?: unknown;
-      user?: unknown;
-      role?: unknown;
-      userId?: string;
-    };
+    const [db, body] = await Promise.all([
+      getDb(),
+      request.json() as Promise<{
+        action?: string;
+        roleId?: string;
+        permissionIds?: unknown;
+        user?: unknown;
+        role?: unknown;
+        userId?: string;
+      }>,
+    ]);
+    await ensureAccess(db);
     if (body.action === "createUser") return Response.json(await createUserAccount(db, token, body.user));
     if (body.action === "updateUser") {
       if (typeof body.userId !== "string") throw new BoardError("Thiếu người dùng.");

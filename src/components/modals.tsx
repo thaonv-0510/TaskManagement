@@ -19,6 +19,8 @@ export type ModalState =
   | { type: "pin" }
   | { type: "logout" };
 
+const PIN_PATTERN = /^\d{4,6}$/;
+
 type Done = void | Promise<void>;
 
 type ModalsProps = {
@@ -229,14 +231,14 @@ function DetailDialog({
   onClose: () => void;
   onOpen: (modal: ModalState) => void;
 }) {
-  const ordered = [...logs].sort((a, b) => (a.at < b.at ? 1 : -1));
+  const ordered = logs.toSorted((a, b) => (a.at < b.at ? 1 : -1));
   return (
     <ModalFrame title={task.title} subtitle={task.id} onClose={onClose} wide>
       <div className="space-y-4 px-5 py-4">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={task.status} />
           <PriorityBadge priority={task.priority} />
-          {task.rating ? <Stars value={task.rating} className="h-4 w-4" /> : null}
+          {task.rating != null ? <Stars value={task.rating} className="h-4 w-4" /> : null}
         </div>
         <p className="text-sm leading-6 text-slate-600">{task.description}</p>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -517,7 +519,7 @@ function PinDialog({
         className="space-y-4 px-5 py-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!/^\d{4,6}$/.test(next)) {
+          if (!PIN_PATTERN.test(next)) {
             setError("PIN mới phải là 4 đến 6 chữ số.");
             return;
           }

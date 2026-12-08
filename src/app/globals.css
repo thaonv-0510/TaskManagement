@@ -64,3 +64,8 @@ button:disabled {
 .toast-in {
   animation: toast-in 160ms ease-out;
 }
+
+.cv-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 80px;
+}

@@ -12,8 +12,10 @@ export const taskModel = {
 
   async ensureIndexes(db: Db) {
     const collection = this.get(db);
-    await collection.createIndex({ id: 1 }, { unique: true });
-    await collection.createIndex({ order: 1 });
+    await Promise.all([
+      collection.createIndex({ id: 1 }, { unique: true }),
+      collection.createIndex({ order: 1 }),
+    ]);
   },
 
   toTask(doc: TaskDocument): Task {

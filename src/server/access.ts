@@ -1,13 +1,22 @@
 import { randomBytes } from "node:crypto";
 import type { Db } from "mongodb";
 import { ADMIN_USER, PERMISSIONS, SUPER_USER_ROLE } from "@/lib/access";
-import { memberModel, permissionModel, roleModel, sessionModel, taskModel, userModel, type SessionDocument, type UserDocument } from "@/models";
+import { memberModel } from "@/models/member";
+import { permissionModel } from "@/models/permission";
+import { roleModel } from "@/models/role";
+import { sessionModel, type SessionDocument } from "@/models/session";
+import { taskModel } from "@/models/task";
+import { userModel, type UserDocument } from "@/models/user";
 import { BoardError } from "@/server/errors";
 import { hashPin, verifyPin } from "@/server/pin";
 import type { Member, Permission, PublicUser, Role, SessionUser, Shift } from "@/lib/types";
 import { fold } from "@/lib/utils";
 
 const SESSION_MS = 8 * 60 * 60 * 1000;
+const USERNAME_PATTERN = /^[a-z0-9._-]{3,32}$/;
+const CODE_PATTERN = /^\d{4,12}$/;
+const PIN_PATTERN = /^\d{4,6}$/;
+const SLUG_PATTERN = /[^a-z0-9]+/g;
 
 function isDuplicate(error: unknown) {
   return typeof error === "object" && error !== null && "code" in error && (error as { code: number }).code === 11000;
@@ -45,10 +54,12 @@ export async function toSessionUser(db: Db, user: UserDocument): Promise<Session
 }
 
 export async function ensureAccess(db: Db) {
-  await permissionModel.ensureIndexes(db);
-  await roleModel.ensureIndexes(db);
-  await userModel.ensureIndexes(db);
-  await sessionModel.ensureIndexes(db);
+  await Promise.all([
+    permissionModel.ensureIndexes(db),
+    roleModel.ensureIndexes(db),
+    userModel.ensureIndexes(db),
+    sessionModel.ensureIndexes(db),
+  ]);
 
   const permissions = permissionModel.get(db);
   const roles = roleModel.get(db);
@@ -176,11 +187,13 @@ export async function listDirectory(db: Db, token: string | null) {
   const canRoles = sessionUser.permissions.includes("role.manage");
   if (!canUsers && !canRoles) throw new BoardError("Bạn không có quyền vào cài đặt.", 403);
 
-  const roles = await roleModel.get(db).find().sort({ name: 1 }).toArray();
-  const permissions = await permissionModel.get(db).find().sort({ id: 1 }).toArray();
-  const users = await userModel.get(db).find().sort({ createdAt: 1 }).toArray();
-  const members = await memberModel.get(db).find().toArray();
-  members.sort((left, right) => left.name.localeCompare(right.name, "vi"));
+  const [roles, permissions, users, memberDocs] = await Promise.all([
+    roleModel.get(db).find().sort({ name: 1 }).toArray(),
+    permissionModel.get(db).find().sort({ id: 1 }).toArray(),
+    userModel.get(db).find().sort({ createdAt: 1 }).toArray(),
+    memberModel.get(db).find().toArray(),
+  ]);
+  const members = memberDocs.toSorted((left, right) => left.name.localeCompare(right.name, "vi"));
   const names = new Map(roles.map((role) => [role.id, role.name]));
   return {
     users: users.map((user) => publicUser(user, names.get(user.roleId) ?? user.roleId)),
@@ -224,19 +237,19 @@ export async function createUserAccount(db: Db, token: string | null, input: unk
     code = readText(draft.code, "Mã nhân viên");
   }
   const roleId = readText(draft.roleId, "Vai trò");
-  if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+  if (!USERNAME_PATTERN.test(username)) {
     throw new BoardError("Tài khoản dùng 3–32 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.");
   }
-  if (!/^\d{4,12}$/.test(code)) throw new BoardError("Mã nhân viên phải là 4 đến 12 chữ số.");
-  if (!/^\d{4,6}$/.test(pin)) throw new BoardError("PIN phải là 4 đến 6 chữ số.");
-  const role = await roleModel.get(db).findOne({ id: roleId });
+  if (!CODE_PATTERN.test(code)) throw new BoardError("Mã nhân viên phải là 4 đến 12 chữ số.");
+  if (!PIN_PATTERN.test(pin)) throw new BoardError("PIN phải là 4 đến 6 chữ số.");
+  const [role, pinHash] = await Promise.all([roleModel.get(db).findOne({ id: roleId }), hashPin(pin)]);
   if (!role) throw new BoardError("Vai trò không tồn tại.");
   const user: UserDocument = {
     id: `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     username,
     name,
     code,
-    pin: await hashPin(pin),
+    pin: pinHash,
     roleId,
     active: true,
     createdAt: new Date().toISOString(),
@@ -262,11 +275,12 @@ export async function updateUserAccount(db: Db, token: string | null, userId: st
   const code = readText(draft.code, "Mã nhân viên");
   const roleId = readText(draft.roleId, "Vai trò");
   const pin = typeof draft.pin === "string" ? draft.pin.trim() : "";
-  if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
+  if (!USERNAME_PATTERN.test(username)) {
     throw new BoardError("Tài khoản dùng 3–32 ký tự chữ, số, dấu chấm, gạch dưới hoặc gạch ngang.");
   }
-  if (!/^\d{4,12}$/.test(code)) throw new BoardError("Mã nhân viên phải là 4 đến 12 chữ số.");
-  if (pin && !/^\d{4,6}$/.test(pin)) throw new BoardError("PIN phải là 4 đến 6 chữ số.");
+  if (!CODE_PATTERN.test(code)) throw new BoardError("Mã nhân viên phải là 4 đến 12 chữ số.");
+  if (pin && !PIN_PATTERN.test(pin)) throw new BoardError("PIN phải là 4 đến 6 chữ số.");
+  const pinHash = pin ? hashPin(pin) : null;
   const role = await roleModel.get(db).findOne({ id: roleId });
   if (!role) throw new BoardError("Vai trò không tồn tại.");
   if (existing.roleId === SUPER_USER_ROLE.id && roleId !== SUPER_USER_ROLE.id) {
@@ -278,7 +292,7 @@ export async function updateUserAccount(db: Db, token: string | null, userId: st
     if (others === 0) throw new BoardError("Cần giữ ít nhất một Super user.");
   }
   const patch: Partial<UserDocument> = { name, username, code, roleId };
-  if (pin) patch.pin = await hashPin(pin);
+  if (pinHash) patch.pin = await pinHash;
   try {
     const updated = await userModel.get(db).findOneAndUpdate({ id: userId }, { $set: patch }, { returnDocument: "after" });
     if (!updated) throw new BoardError("Không tìm thấy người dùng.");
@@ -339,7 +353,7 @@ export async function createMemberAccount(db: Db, token: string | null, input: u
   const { sessionUser } = await requireUser(db, token);
   requirePermission(sessionUser, "member.create");
   const { name, code, shift } = readMemberDraft(input);
-  const base = fold(name).replace(/[^a-z0-9]+/g, "").slice(0, 20) || "member";
+  const base = fold(name).replace(SLUG_PATTERN, "").slice(0, 20) || "member";
   let id = base;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -363,7 +377,7 @@ function readMemberDraft(input: unknown) {
   const code = readText(draft.code, "Mã nhân viên");
   const shift = draft.shift;
   if (shift !== "A" && shift !== "B") throw new BoardError("Ca làm việc không hợp lệ.");
-  if (!/^\d{4,12}$/.test(code)) throw new BoardError("Mã nhân viên phải là 4 đến 12 chữ số.");
+  if (!CODE_PATTERN.test(code)) throw new BoardError("Mã nhân viên phải là 4 đến 12 chữ số.");
   return { name, code, shift: shift as Shift };
 }
 

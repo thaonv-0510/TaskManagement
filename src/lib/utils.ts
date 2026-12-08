@@ -17,13 +17,11 @@ export function percent(done: number, total: number) {
   return Math.round((done / total) * 100);
 }
 
+const DIACRITICS = /[\u0300-\u036f]/g;
+const WHITESPACE = /\s+/;
+
 export function fold(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D")
-    .toLowerCase();
+  return value.normalize("NFD").replace(DIACRITICS, "").replaceAll("đ", "d").replaceAll("Đ", "D").toLowerCase();
 }
 
 export function formatWhen(iso: string) {
@@ -37,19 +35,32 @@ export function formatQty(value: number) {
   return new Intl.NumberFormat("vi-VN").format(value);
 }
 
+function memberIndex(members: Member[]) {
+  return new Map(members.map((member) => [member.id, member]));
+}
+
+function namesOf(ids: string[], byId: Map<string, Member>) {
+  return ids.map((id) => byId.get(id)?.name ?? id).join(", ");
+}
+
 export function people(ids: string[], members: Member[] = MEMBERS) {
-  return ids.map((id) => members.find((member) => member.id === id)?.name ?? id).join(", ");
+  return namesOf(ids, memberIndex(members));
 }
 
 export function summarize(tasks: Task[]) {
-  return {
-    total: tasks.length,
-    doing: tasks.filter((task) => task.status === "Đang làm").length,
-    review: tasks.filter((task) => task.status === "Chờ duyệt").length,
-    done: tasks.filter((task) => task.status === "Đã duyệt").length,
-    paused: tasks.filter((task) => task.status === "Tạm dừng").length,
-    overdue: tasks.filter(isOverdue).length,
-  };
+  let doing = 0;
+  let review = 0;
+  let done = 0;
+  let paused = 0;
+  let overdue = 0;
+  for (const task of tasks) {
+    if (task.status === "Đang làm") doing += 1;
+    else if (task.status === "Chờ duyệt") review += 1;
+    else if (task.status === "Đã duyệt") done += 1;
+    else if (task.status === "Tạm dừng") paused += 1;
+    if (isOverdue(task)) overdue += 1;
+  }
+  return { total: tasks.length, doing, review, done, paused, overdue };
 }
 
 export type ListFilters = {
@@ -62,10 +73,10 @@ export type ListFilters = {
 
 export function filterTasks(tasks: Task[], filters: ListFilters, members: Member[] = MEMBERS) {
   const query = fold(filters.query.trim());
+  const byId = memberIndex(members);
   return tasks.filter((task) => {
     if (query) {
-      const names = fold(people(task.assignees, members));
-      const haystack = `${fold(task.id)} ${fold(task.title)} ${names}`;
+      const haystack = `${fold(task.id)} ${fold(task.title)} ${fold(namesOf(task.assignees, byId))}`;
       if (!haystack.includes(query)) return false;
     }
     if (filters.status !== "all" && task.status !== filters.status) return false;
@@ -98,62 +109,94 @@ export function avatarTone(id: string) {
 }
 
 export function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const parts = name.trim().split(WHITESPACE).filter(Boolean);
   if (parts.length === 0) return "?";
   if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function evaluate(tasks: Task[], members: Member[] = MEMBERS) {
+  const buckets = new Map<string, Task[]>();
+  for (const member of members) buckets.set(member.id, []);
+  for (const task of tasks) {
+    for (const id of task.assignees) buckets.get(id)?.push(task);
+  }
+
   return members.map((member) => {
-    const mine = tasks.filter((task) => task.assignees.includes(member.id));
-    const done = mine.filter((task) => task.status === "Đã duyệt");
-    const doing = mine.filter((task) => task.status === "Đang làm" || task.status === "Tạm dừng");
-    const review = mine.filter((task) => task.status === "Chờ duyệt");
-    const produced = mine.reduce((sum, task) => sum + task.doneQty, 0);
-    const planned = mine.reduce((sum, task) => sum + task.totalQty, 0);
-    const ratings = done
-      .map((task) => task.rating)
-      .filter((value): value is number => typeof value === "number");
-    const avg = ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : null;
-    const onTime = done.filter((task) => task.finishedAt && task.finishedAt.slice(0, 10) <= task.dueDate).length;
+    const mine = buckets.get(member.id) ?? [];
+    let done = 0;
+    let doing = 0;
+    let review = 0;
+    let produced = 0;
+    let planned = 0;
+    let ratingSum = 0;
+    let ratingCount = 0;
+    let onTime = 0;
+    for (const task of mine) {
+      produced += task.doneQty;
+      planned += task.totalQty;
+      if (task.status === "Đã duyệt") {
+        done += 1;
+        if (typeof task.rating === "number") {
+          ratingSum += task.rating;
+          ratingCount += 1;
+        }
+        if (task.finishedAt && task.finishedAt.slice(0, 10) <= task.dueDate) onTime += 1;
+      } else if (task.status === "Đang làm" || task.status === "Tạm dừng") {
+        doing += 1;
+      } else if (task.status === "Chờ duyệt") {
+        review += 1;
+      }
+    }
     return {
       member,
       assigned: mine.length,
-      done: done.length,
-      doing: doing.length,
-      review: review.length,
+      done,
+      doing,
+      review,
       produced,
       planned,
-      avg,
+      avg: ratingCount ? ratingSum / ratingCount : null,
       onTime,
     };
   });
 }
 
 export function overview(tasks: Task[]) {
-  const done = tasks.filter((task) => task.status === "Đã duyệt");
-  const produced = tasks.reduce((sum, task) => sum + task.doneQty, 0);
-  const planned = tasks.reduce((sum, task) => sum + task.totalQty, 0);
-  const ratings = done
-    .map((task) => task.rating)
-    .filter((value): value is number => typeof value === "number");
-  const onTime = done.filter((task) => task.finishedAt && task.finishedAt.slice(0, 10) <= task.dueDate).length;
+  let doneCount = 0;
+  let produced = 0;
+  let planned = 0;
+  let ratingSum = 0;
+  let ratingCount = 0;
+  let onTime = 0;
+  for (const task of tasks) {
+    produced += task.doneQty;
+    planned += task.totalQty;
+    if (task.status !== "Đã duyệt") continue;
+    doneCount += 1;
+    if (typeof task.rating === "number") {
+      ratingSum += task.rating;
+      ratingCount += 1;
+    }
+    if (task.finishedAt && task.finishedAt.slice(0, 10) <= task.dueDate) onTime += 1;
+  }
   return {
-    completion: tasks.length ? done.length / tasks.length : 0,
+    completion: tasks.length ? doneCount / tasks.length : 0,
     produced,
     planned,
     outputRate: planned ? produced / planned : 0,
-    avg: ratings.length ? ratings.reduce((sum, value) => sum + value, 0) / ratings.length : null,
+    avg: ratingCount ? ratingSum / ratingCount : null,
     onTime,
-    doneCount: done.length,
-    onTimeRate: done.length ? onTime / done.length : 0,
+    doneCount,
+    onTimeRate: doneCount ? onTime / doneCount : 0,
   };
 }
 
 export function priorityCounts(tasks: Task[]) {
-  return (["Cao", "Trung bình", "Thấp"] as Priority[]).map((priority) => ({
+  const counts: Record<Priority, number> = { Cao: 0, "Trung bình": 0, Thấp: 0 };
+  for (const task of tasks) counts[task.priority] += 1;
+  return (["Cao", "Trung bình", "Thấp"] as const).map((priority) => ({
     priority,
-    count: tasks.filter((task) => task.priority === priority).length,
+    count: counts[priority],
   }));
 }

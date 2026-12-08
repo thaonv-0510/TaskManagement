@@ -63,7 +63,7 @@ export function TaskTable({
     };
     window.addEventListener("mousedown", onPointer);
     window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", close, { capture: true, passive: true });
     return () => {
       window.removeEventListener("mousedown", onPointer);
       window.removeEventListener("resize", close);
@@ -170,7 +170,7 @@ export function TaskTable({
                   <td className="px-3 py-3 align-middle">
                     <div className="flex flex-col items-center">
                       <StatusBadge status={task.status} />
-                      {task.status === "Đã duyệt" && task.rating ? (
+                      {task.status === "Đã duyệt" && task.rating != null ? (
                         <span className="mt-1">
                           <Stars value={task.rating} />
                         </span>
