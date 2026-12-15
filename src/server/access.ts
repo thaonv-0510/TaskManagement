@@ -106,10 +106,6 @@ export async function findUserByLogin(db: Db, login: string) {
   });
 }
 
-export async function resetAdminPin(db: Db) {
-  await userModel.get(db).updateOne({ id: ADMIN_USER.id }, { $set: { pin: await hashPin(ADMIN_USER.pin) } });
-}
-
 function sessionExpiry(session: SessionDocument) {
   if (session.expiresAt instanceof Date && !Number.isNaN(session.expiresAt.getTime())) return session.expiresAt;
   const created = Date.parse(session.createdAt);
@@ -151,18 +147,12 @@ export async function deleteSession(db: Db, token: string | null) {
 }
 
 export async function userForPinChange(db: Db, currentPin: string, token: string | null) {
-  if (token) {
-    const session = await findLiveSession(db, token);
-    if (!session) throw new BoardError("Phiên đăng nhập đã hết hạn.", 401);
-    const user = await userModel.get(db).findOne({ id: session.userId, active: true });
-    if (user && (await verifyPin(currentPin, user.pin))) return user;
-    return null;
-  }
-  const users = await userModel.get(db).find({ active: true }).toArray();
-  for (const user of users) {
-    if (await verifyPin(currentPin, user.pin)) return user;
-  }
-  return null;
+  if (!token) throw new BoardError("Cần đăng nhập.", 401);
+  const session = await findLiveSession(db, token);
+  if (!session) throw new BoardError("Phiên đăng nhập đã hết hạn.", 401);
+  const user = await userModel.get(db).findOne({ id: session.userId, active: true });
+  if (!user || !(await verifyPin(currentPin, user.pin))) return null;
+  return user;
 }
 
 async function requireUser(db: Db, token: string | null) {

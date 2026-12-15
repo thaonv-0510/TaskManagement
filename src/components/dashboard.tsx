@@ -16,12 +16,10 @@ import {
   pauseTask as pauseTaskRequest,
   rejectTask as rejectTaskRequest,
   reorderTasks,
-  resetBoard,
   resumeTask as resumeTaskRequest,
   updateMember as updateMemberRequest,
   updateTask as updateTaskRequest,
 } from "@/lib/api";
-import { MANAGER } from "@/lib/data";
 import { clearAuth, readAuth, saveAuth, type AuthSession } from "@/lib/session";
 import type { LogEntry, Member, Priority, Status, Task, TaskDraft } from "@/lib/types";
 import { PRIORITIES, STATUSES } from "@/lib/types";
@@ -67,7 +65,6 @@ const TABS: { id: TabId; label: string; icon: typeof IconList }[] = [
   { id: "settings", label: "Cài đặt", icon: IconSettings },
 ];
 
-const SESSION_KEY = "qlcv.session";
 const PAGE_SIZE = 10;
 
 function errorText(error: unknown) {
@@ -78,7 +75,7 @@ export function Dashboard() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
-  const [loggedIn, setLoggedIn] = useState(true);
+  const [loggedIn, setLoggedIn] = useState(false);
   const [auth, setAuth] = useState<AuthSession | null>(null);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -95,23 +92,43 @@ export function Dashboard() {
   const saving = useRef(false);
 
   const loadBoard = useCallback(async () => {
+    const current = readAuth();
+    if (!current) {
+      setAuth(null);
+      setLoggedIn(false);
+      setLoadError(null);
+      setReady(true);
+      return;
+    }
     try {
       const board = await getBoard();
+      if (!board.viewer) {
+        clearAuth();
+        setAuth(null);
+        setLoggedIn(false);
+        setLoadError(null);
+        return;
+      }
+      const next = { ...current, user: board.viewer };
+      saveAuth(next);
+      setAuth(next);
+      setLoggedIn(true);
       setTasks(board.tasks);
       setLogs(board.logs);
       setMembers(board.members);
-      const current = readAuth();
-      if (current && board.viewer) {
-        const next = { ...current, user: board.viewer };
-        saveAuth(next);
-        setAuth(next);
-      } else {
-        if (current) clearAuth();
-        setAuth(null);
-      }
-      setLoggedIn(window.sessionStorage.getItem(SESSION_KEY) !== "0");
       setLoadError(null);
     } catch (error) {
+      const status =
+        typeof error === "object" && error !== null && "status" in error && typeof error.status === "number"
+          ? error.status
+          : undefined;
+      if (status === 401) {
+        clearAuth();
+        setAuth(null);
+        setLoggedIn(false);
+        setLoadError(null);
+        return;
+      }
       setLoadError(errorText(error));
     } finally {
       setReady(true);
@@ -135,10 +152,11 @@ export function Dashboard() {
   const expireAuth = useCallback(() => {
     clearAuth();
     setAuth(null);
+    setLoggedIn(false);
   }, []);
   const profile = auth?.user;
   const permissions = new Set(profile?.permissions);
-  const canSettings = !profile || permissions.has("user.manage") || permissions.has("role.manage");
+  const canSettings = permissions.has("user.manage") || permissions.has("role.manage");
   const filtered = filterTasks(tasks, { query, status, member, priority, overdueOnly }, members);
   const canCreateMember = permissions.has("member.create");
   const canUpdateMember = permissions.has("member.update");
@@ -175,19 +193,6 @@ export function Dashboard() {
     setPriority("all");
     setOverdueOnly(false);
     setPage(1);
-  }
-
-  function resetDemo() {
-    return run(async () => {
-      const board = await resetBoard();
-      setTasks(board.tasks);
-      setLogs(board.logs);
-      setMembers(board.members);
-      clearFilters();
-      setTab("list");
-      setModal({ type: "none" });
-      setToast("Đã khôi phục dữ liệu mẫu. PIN mặc định là 1234.");
-    });
   }
 
   function refresh() {
@@ -330,7 +335,7 @@ export function Dashboard() {
     );
   }
 
-  if (!loggedIn) {
+  if (!loggedIn || !profile) {
     return (
       <>
         <LoginScreen
@@ -339,15 +344,13 @@ export function Dashboard() {
               const session = await loginRequest(code, pinInput);
               saveAuth(session);
               setAuth(session);
-              window.sessionStorage.setItem(SESSION_KEY, "1");
-              setLoggedIn(true);
+              await loadBoard();
               setToast("Đăng nhập thành công");
               return null;
             } catch (error) {
               return errorText(error);
             }
           }}
-          onReset={resetDemo}
         />
         <Toast message={toast} />
       </>
@@ -372,11 +375,11 @@ export function Dashboard() {
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] text-slate-700">
               <IconUser className="h-4 w-4 text-slate-400" />
-              <span className="font-medium">{profile?.name ?? MANAGER.name}</span>
-              <span className="text-slate-400">({profile?.code ?? MANAGER.code})</span>
+              <span className="font-medium">{profile.name}</span>
+              <span className="text-slate-400">({profile.code})</span>
             </div>
             <span className="inline-flex h-8 items-center rounded-full bg-[#eef5ff] px-3 text-[12px] font-medium text-[#3b82f6]">
-              {profile?.roleName ?? MANAGER.role}
+              {profile.roleName}
             </span>
             <HeaderButton onClick={() => setModal({ type: "pin" })}>
               <IconKey className="h-3.5 w-3.5 text-amber-500" />
@@ -597,14 +600,14 @@ export function Dashboard() {
               }}
             />
           ) : null}
-          {tab === "log" ? <LogPanel logs={logs} onReset={resetDemo} /> : null}
+          {tab === "log" ? <LogPanel logs={logs} /> : null}
           {tab === "settings" ? (
             <SettingsPanel
               auth={auth}
               onAuthenticated={(session) => {
                 saveAuth(session);
                 setAuth(session);
-                window.sessionStorage.setItem(SESSION_KEY, "1");
+                setLoggedIn(true);
               }}
               onExpired={expireAuth}
             />
@@ -641,7 +644,6 @@ export function Dashboard() {
             void logoutRequest().catch(() => undefined);
             clearAuth();
             setAuth(null);
-            window.sessionStorage.setItem(SESSION_KEY, "0");
             setLoggedIn(false);
             setModal({ type: "none" });
             setToast("Đã đăng xuất");

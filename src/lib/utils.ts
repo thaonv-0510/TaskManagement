@@ -1,4 +1,3 @@
-import { MEMBERS } from "./data";
 import type { Member, Priority, Status, Task } from "./types";
 
 /** Ngày làm việc của dữ liệu mẫu, khớp hạn được tô màu trên bảng. */
@@ -43,7 +42,7 @@ function namesOf(ids: string[], byId: Map<string, Member>) {
   return ids.map((id) => byId.get(id)?.name ?? id).join(", ");
 }
 
-export function people(ids: string[], members: Member[] = MEMBERS) {
+export function people(ids: string[], members: Member[]) {
   return namesOf(ids, memberIndex(members));
 }
 
@@ -71,7 +70,7 @@ export type ListFilters = {
   overdueOnly: boolean;
 };
 
-export function filterTasks(tasks: Task[], filters: ListFilters, members: Member[] = MEMBERS) {
+export function filterTasks(tasks: Task[], filters: ListFilters, members: Member[]) {
   const query = fold(filters.query.trim());
   const byId = memberIndex(members);
   return tasks.filter((task) => {
@@ -101,8 +100,6 @@ const AVATAR_TONES = [
 ];
 
 export function avatarTone(id: string) {
-  const index = MEMBERS.findIndex((member) => member.id === id);
-  if (index >= 0) return AVATAR_TONES[index % AVATAR_TONES.length];
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return AVATAR_TONES[hash % AVATAR_TONES.length];
@@ -115,7 +112,7 @@ export function initials(name: string) {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export function evaluate(tasks: Task[], members: Member[] = MEMBERS) {
+export function evaluate(tasks: Task[], members: Member[]) {
   const buckets = new Map<string, Task[]>();
   for (const member of members) buckets.set(member.id, []);
   for (const task of tasks) {

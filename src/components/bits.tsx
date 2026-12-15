@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { getMember } from "@/lib/data";
 import type { Member, Priority, Shift, Status, Task } from "@/lib/types";
 import { isDueToday, isOverdue, percent } from "@/lib/utils";
 import { IconStar } from "./icons";
@@ -61,7 +60,7 @@ export function People({ ids, members }: { ids: string[]; members?: Member[] }) 
   return (
     <div className="flex flex-col gap-1">
       {ids.map((id) => {
-        const member = byId.get(id) ?? getMember(id);
+        const member = byId.get(id);
         return (
           <div key={id} className="flex items-center gap-2">
             <span className="text-[13px] leading-5 text-slate-700">{member?.name ?? id}</span>

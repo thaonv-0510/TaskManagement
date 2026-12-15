@@ -426,7 +426,7 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
-export function LogPanel({ logs, onReset }: { logs: LogEntry[]; onReset: () => void | Promise<void> }) {
+export function LogPanel({ logs }: { logs: LogEntry[] }) {
   const ordered = logs.toSorted((a, b) => (a.at < b.at ? 1 : -1));
   return (
     <section className="space-y-3">
@@ -435,13 +435,6 @@ export function LogPanel({ logs, onReset }: { logs: LogEntry[]; onReset: () => v
           <h2 className="text-[15px] font-semibold text-slate-900">Nhật ký</h2>
           <p className="mt-0.5 text-[13px] text-slate-500">Giao việc, cập nhật sản lượng, duyệt và trả lại.</p>
         </div>
-        <button
-          type="button"
-          onClick={onReset}
-          className="h-9 rounded-lg border border-line bg-white px-3 text-[13px] font-medium text-slate-600 hover:bg-slate-50"
-        >
-          Khôi phục dữ liệu mẫu
-        </button>
       </div>
       <div className="rounded-xl border border-line bg-white px-5 py-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         {ordered.length === 0 ? (

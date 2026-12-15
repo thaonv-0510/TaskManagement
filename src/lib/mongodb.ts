@@ -1,6 +1,6 @@
 import { MongoClient, type Db } from "mongodb";
 
-export const DB_NAME = "team_tasks";
+export const DB_NAME = "tm_prod";
 
 const uri = process.env.MONGODB_URI ?? `mongodb://127.0.0.1:27017/${DB_NAME}`;
 

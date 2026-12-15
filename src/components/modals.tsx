@@ -555,7 +555,7 @@ function LogoutDialog({ onClose, onConfirm }: { onClose: () => void; onConfirm: 
   return (
     <ModalFrame title="Đăng xuất" onClose={onClose}>
       <div className="space-y-4 px-5 py-4">
-        <p className="text-sm leading-6 text-slate-600">Thoát phiên quản lý của Nguyễn Thái Kinh trên máy này?</p>
+        <p className="text-sm leading-6 text-slate-600">Thoát phiên đăng nhập trên máy này?</p>
         <div className="flex justify-end gap-2">
           <GhostButton onClick={onClose}>Ở lại</GhostButton>
           <button type="button" onClick={onConfirm} className="h-10 rounded-lg bg-rose-600 px-4 text-sm font-medium text-white hover:bg-rose-700">
@@ -602,10 +602,8 @@ function PrimaryButton({
 
 export function LoginScreen({
   onSubmit,
-  onReset,
 }: {
   onSubmit: (code: string, pin: string) => Promise<string | null>;
-  onReset: () => Done;
 }) {
   const [code, setCode] = useState("");
   const [pin, setPin] = useState("");
@@ -644,9 +642,6 @@ export function LoginScreen({
         <div className="mt-4 rounded-xl bg-[#f4f7ff] px-3 py-3 text-[12.5px] leading-5 text-slate-500">
           Tài khoản admin: <span className="font-medium text-slate-700">admin</span> hoặc <span className="font-medium text-slate-700">25921986</span> · PIN <span className="font-medium text-slate-700">1234</span>
         </div>
-        <button type="button" onClick={onReset} className="mt-3 text-[12.5px] font-medium text-brand hover:underline">
-          Khôi phục dữ liệu mẫu
-        </button>
       </form>
     </div>
   );

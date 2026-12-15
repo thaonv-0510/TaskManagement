@@ -25,9 +25,9 @@ export const SUPER_USER_ROLE: Role = {
 export const ADMIN_USER: User = {
   id: "admin",
   username: "admin",
-  name: "Nguyễn Thái Kinh",
+  name: "Đào Duy Mạnh",
   code: "25921986",
-  pin: "1234",
+  pin: "admin@1234",
   roleId: SUPER_USER_ROLE.id,
   active: true,
   createdAt: "2026-12-07T00:00:00.000Z",

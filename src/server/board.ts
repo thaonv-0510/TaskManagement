@@ -1,9 +1,7 @@
 import type { Collection, Db } from "mongodb";
-import { MANAGER, MEMBERS, SEED_LOGS, SEED_TASKS } from "@/lib/data";
 import { getDb } from "@/lib/mongodb";
 import { logModel, type LogDocument } from "@/models/log";
 import { memberModel } from "@/models/member";
-import { settingsModel } from "@/models/settings";
 import { taskModel, type TaskDocument } from "@/models/task";
 import { userModel } from "@/models/user";
 import {
@@ -13,7 +11,6 @@ import {
   deleteSession,
   ensureAccess,
   findUserByLogin,
-  resetAdminPin,
   updateMemberAccount,
   userForPinChange,
   viewerForToken,
@@ -28,15 +25,11 @@ import { PRIORITIES, UNITS } from "@/lib/types";
 
 export { BoardError };
 
-function isDuplicate(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error && (error as { code: number }).code === 11000;
-}
-
-async function insertLog(logs: Collection<LogDocument>, message: string, taskId?: string) {
+async function insertLog(logs: Collection<LogDocument>, actor: string, message: string, taskId?: string) {
   const entry: LogDocument = {
     id: `L${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     at: new Date().toISOString(),
-    actor: MANAGER.name,
+    actor,
     message,
     taskId,
   };
@@ -51,47 +44,6 @@ async function ensureReady(db: Db) {
     logModel.ensureIndexes(db),
     memberModel.ensureIndexes(db),
   ]);
-  const tasks = taskModel.get(db);
-  const logs = logModel.get(db);
-  const settings = settingsModel.get(db);
-  const members = memberModel.get(db);
-
-  if ((await members.countDocuments()) === 0) {
-    try {
-      await members.insertMany(MEMBERS.map((member) => ({ ...member })));
-    } catch (error) {
-      if (!isDuplicate(error)) throw error;
-    }
-  }
-
-  const existing = await settings.findOne({ _id: settingsModel.id });
-  if (!existing) {
-    try {
-      await settings.insertOne({ _id: settingsModel.id, initialized: false });
-    } catch (error) {
-      if (!isDuplicate(error)) throw error;
-    }
-  }
-
-  const current = await settings.findOne({ _id: settingsModel.id });
-  if (current?.initialized) return;
-
-  if ((await tasks.countDocuments()) === 0) {
-    try {
-      await tasks.insertMany(
-        SEED_TASKS.map((task, order) => ({
-          ...task,
-          assignees: [...task.assignees],
-          order,
-        })),
-      );
-      await logs.insertMany(SEED_LOGS.map((entry) => ({ ...entry })));
-    } catch (error) {
-      if (!isDuplicate(error)) throw error;
-    }
-  }
-
-  await settings.updateOne({ _id: settingsModel.id }, { $set: { initialized: true } });
 }
 
 async function readBoard(db: Db) {
@@ -112,8 +64,9 @@ async function readBoard(db: Db) {
 export async function getBoard(token: string | null) {
   const db = await getDb();
   await ensureReady(db);
-  const [board, viewer] = await Promise.all([readBoard(db), viewerForToken(db, token)]);
-  return { ...board, viewer };
+  const viewer = await viewerForToken(db, token);
+  if (!viewer) throw new BoardError("Cần đăng nhập.", 401);
+  return { ...(await readBoard(db)), viewer };
 }
 
 async function requireTask(tasks: Collection<TaskDocument>, id: string) {
@@ -192,7 +145,6 @@ export async function handleAction(body: unknown, token: string | null = null) {
   await ensureReady(db);
   const tasks = taskModel.get(db);
   const logs = logModel.get(db);
-  const settings = settingsModel.get(db);
 
   if (action === "login") {
     const code = readString((body as { code?: unknown }).code, "Tài khoản");
@@ -209,6 +161,9 @@ export async function handleAction(body: unknown, token: string | null = null) {
     return { ok: true as const };
   }
 
+  const viewer = await viewerForToken(db, token);
+  if (!viewer) throw new BoardError("Cần đăng nhập.", 401);
+
   if (action === "pin") {
     const currentPin = readString((body as { current?: unknown }).current, "PIN hiện tại");
     const next = readString((body as { next?: unknown }).next, "PIN mới");
@@ -217,7 +172,7 @@ export async function handleAction(body: unknown, token: string | null = null) {
     if (!PIN_PATTERN.test(next)) throw new BoardError("PIN mới phải là 4 đến 6 chữ số.");
     if (next === currentPin) throw new BoardError("PIN mới cần khác PIN hiện tại.");
     await userModel.get(db).updateOne({ id: user.id }, { $set: { pin: await hashPin(next) } });
-    const log = await insertLog(logs, "Đổi PIN đăng nhập");
+    const log = await insertLog(logs, viewer.name, "Đổi PIN đăng nhập");
     return { log };
   }
 
@@ -235,20 +190,6 @@ export async function handleAction(body: unknown, token: string | null = null) {
   if (action === "deleteMember") {
     const id = readString((body as { id?: unknown }).id, "Thành viên");
     return deleteMemberAccount(db, token, id);
-  }
-
-  if (action === "reset") {
-    await Promise.all([
-      tasks.deleteMany({}),
-      logs.deleteMany({}),
-      settings.updateOne({ _id: settingsModel.id }, { $set: { initialized: true } }, { upsert: true }),
-      resetAdminPin(db),
-    ]);
-    await Promise.all([
-      tasks.insertMany(SEED_TASKS.map((task, order) => ({ ...task, assignees: [...task.assignees], order }))),
-      logs.insertMany(SEED_LOGS.map((entry) => ({ ...entry }))),
-    ]);
-    return readBoard(db);
   }
 
   if (action === "reorder") {
@@ -290,7 +231,7 @@ export async function handleAction(body: unknown, token: string | null = null) {
     };
     await tasks.insertOne({ ...task });
     const names = draft.assignees.map((assignee) => known.get(assignee) ?? assignee).join(", ");
-    const log = await insertLog(logs, `Giao việc ${id} — ${draft.title} cho ${names}`, id);
+    const log = await insertLog(logs, viewer.name, `Giao việc ${id} — ${draft.title} cho ${names}`, id);
     return { task: taskModel.toTask(task), log };
   }
 
@@ -300,7 +241,7 @@ export async function handleAction(body: unknown, token: string | null = null) {
   if (action === "delete") {
     if (current.status === "Đã duyệt") throw new BoardError("Không xóa việc đã duyệt.");
     await tasks.deleteOne({ id });
-    const log = await insertLog(logs, `Xóa việc ${id} — ${current.title}`, id);
+    const log = await insertLog(logs, viewer.name, `Xóa việc ${id} — ${current.title}`, id);
     return { log };
   }
 
@@ -316,6 +257,7 @@ export async function handleAction(body: unknown, token: string | null = null) {
     const task = await saveTask(tasks, id, { doneQty });
     const log = await insertLog(
       logs,
+      viewer.name,
       `Cập nhật ${id}: ${doneQty}/${current.totalQty} ${current.unit}${note ? ` · ${note}` : ""}`,
       id,
     );
@@ -332,6 +274,7 @@ export async function handleAction(body: unknown, token: string | null = null) {
     });
     const log = await insertLog(
       logs,
+      viewer.name,
       `Gửi duyệt ${id} — ${current.title} · ${current.totalQty}/${current.totalQty} ${current.unit}`,
       id,
     );
@@ -350,7 +293,7 @@ export async function handleAction(body: unknown, token: string | null = null) {
       rating,
       finishedAt: new Date().toISOString(),
     });
-    const log = await insertLog(logs, `Duyệt ${id} — ${current.title} · ${rating} sao${note ? ` · ${note}` : ""}`, id);
+    const log = await insertLog(logs, viewer.name, `Duyệt ${id} — ${current.title} · ${rating} sao${note ? ` · ${note}` : ""}`, id);
     return { task, log };
   }
 
@@ -358,21 +301,21 @@ export async function handleAction(body: unknown, token: string | null = null) {
     const note = readString((body as { note?: unknown }).note, "Lý do");
     if (current.status !== "Chờ duyệt") throw new BoardError("Việc này không ở trạng thái chờ duyệt.");
     const task = await saveTask(tasks, id, { status: "Đang làm", rating: null });
-    const log = await insertLog(logs, `Trả lại ${id} — ${current.title}: ${note}`, id);
+    const log = await insertLog(logs, viewer.name, `Trả lại ${id} — ${current.title}: ${note}`, id);
     return { task, log };
   }
 
   if (action === "pause") {
     if (current.status !== "Đang làm") throw new BoardError("Chỉ tạm dừng được việc đang làm.");
     const task = await saveTask(tasks, id, { status: "Tạm dừng" });
-    const log = await insertLog(logs, `Tạm dừng ${id} — ${current.title}`, id);
+    const log = await insertLog(logs, viewer.name, `Tạm dừng ${id} — ${current.title}`, id);
     return { task, log };
   }
 
   if (action === "resume") {
     if (current.status !== "Tạm dừng") throw new BoardError("Việc này không đang tạm dừng.");
     const task = await saveTask(tasks, id, { status: "Đang làm" });
-    const log = await insertLog(logs, `Tiếp tục ${id} — ${current.title}`, id);
+    const log = await insertLog(logs, viewer.name, `Tiếp tục ${id} — ${current.title}`, id);
     return { task, log };
   }
 

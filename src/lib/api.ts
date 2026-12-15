@@ -22,6 +22,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...authHeaders(),
       ...(init?.headers ?? {}),
     },
   });
@@ -122,13 +123,6 @@ export function reorderTasks(fromId: string, toId: string) {
   return requestJson<{ tasks: Task[] }>("/api/board", {
     method: "POST",
     body: JSON.stringify({ action: "reorder", fromId, toId }),
-  });
-}
-
-export function resetBoard() {
-  return requestJson<Board>("/api/board", {
-    method: "POST",
-    body: JSON.stringify({ action: "reset" }),
   });
 }
 
